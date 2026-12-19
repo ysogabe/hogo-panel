@@ -36,6 +36,9 @@ sealed class VoiceCallEvent {
     data class TranscriptDone(val responseId: String?, val text: String) : VoiceCallEvent() {
         override fun toString() = "TranscriptDone([redacted])"
     }
+    data class UserTranscript(val text: String, val final: Boolean) : VoiceCallEvent() {
+        override fun toString() = "UserTranscript([redacted])"
+    }
     data class ResponseDone(val responseId: String?) : VoiceCallEvent() {
         override fun toString() = "ResponseDone([redacted])"
     }
@@ -260,6 +263,9 @@ internal class RealtimeVoiceCall(
     private val screen: Boolean = true,
     private val overallTimeoutSec: Double = 300.0,
     private val onRemoteCleanupFailed: ((callId: String, bodyBytes: ByteArray) -> Unit)? = null,
+    private val directAudioDelivery: Boolean = false,
+    private val manageSilence: Boolean = true,
+    private val externalMicGated: () -> Boolean = { false },
     private val onEvent: (VoiceCallEvent) -> Unit = {},
 ) {
     companion object {
@@ -354,6 +360,8 @@ internal class RealtimeVoiceCall(
     }
     private val waitingItems = mutableListOf<HeldItem>()
     private var waitingBytes = 0
+    private val completedResponses = LinkedHashSet<String>()
+    private val heldResponseDone = LinkedHashSet<String?>()
 
     private lateinit var sinkRef: VoicePcmSink
 
@@ -363,13 +371,18 @@ internal class RealtimeVoiceCall(
         stopRequested.complete(reason)
     }
 
-    suspend fun bargeIn() {
-        val openResp: String?
+    fun interruptSync(): String? {
         synchronized(lock) {
-            openResp = replyGate.openResponse
+            val openResp = replyGate.openResponse
             replyGate.interrupt(null)
             applyReplyFlushLocked()
+            heldResponseDone.clear()
+            micEpoch += 1
+            return openResp
         }
+    }
+
+    suspend fun sendResponseCancel(openResp: String?) {
         if (openResp != null && !remoteEnded) {
             try {
                 withTimeout(1000L) {
@@ -378,6 +391,10 @@ internal class RealtimeVoiceCall(
             } catch (_: Exception) {
             }
         }
+    }
+
+    suspend fun bargeIn() {
+        sendResponseCancel(interruptSync())
     }
 
     suspend fun run(source: VoicePcmSource, sink: VoicePcmSink): VoiceCallEnd {
@@ -389,19 +406,19 @@ internal class RealtimeVoiceCall(
             coroutineScope {
                 val recvJob = launch { receiveLoop() }
                 val inputJob = launch { inputLoop(source) }
-                val playJob = launch { playLoop() }
+                val playJob = if (directAudioDelivery) null else launch { playLoop() }
                 val watchdogJob = launch { watchdogLoop(startedMonoMs) }
 
                 endReason = stopRequested.await()
                 remoteEnded = true
                 recvJob.cancel()
                 inputJob.cancel()
-                playJob.cancel()
+                playJob?.cancel()
                 watchdogJob.cancel()
                 withTimeoutOrNull(400L) {
                     recvJob.join()
                     inputJob.join()
-                    playJob.join()
+                    playJob?.join()
                     watchdogJob.join()
                 }
             }
@@ -460,7 +477,7 @@ internal class RealtimeVoiceCall(
     }
 
     private fun isMicGated(): Boolean {
-        if (remoteEnded || heldByServer) return true
+        if (remoteEnded || heldByServer || externalMicGated()) return true
         val hasQueuedAudible = synchronized(lock) { audibleFrames > 0 }
         val sinkActive = sinkRef.queuedBytes > 0
         return hasQueuedAudible || sinkActive || System.currentTimeMillis() < playingUntilMs
@@ -594,10 +611,18 @@ internal class RealtimeVoiceCall(
                 }
             }
             "response.done", "response.completed" -> {
-                onEvent(VoiceCallEvent.ResponseDone(responseId))
+                if (!directAudioDelivery) onEvent(VoiceCallEvent.ResponseDone(responseId))
                 synchronized(lock) {
                     if (activeTurns.isEmpty()) updateWorkingLocked(false)
                 }
+            }
+            "conversation.item.input_audio_transcription.delta" -> {
+                val delta = event.optString("delta")
+                if (delta.isNotEmpty()) onEvent(VoiceCallEvent.UserTranscript(delta, false))
+            }
+            "conversation.item.input_audio_transcription.completed" -> {
+                val transcript = event.optString("transcript")
+                if (transcript.isNotEmpty()) onEvent(VoiceCallEvent.UserTranscript(transcript, true))
             }
             "response.output_audio_transcript.delta" -> {
                 val delta = event.optString("delta", "")
@@ -612,8 +637,15 @@ internal class RealtimeVoiceCall(
             }
         }
 
+        val responseFinished = directAudioDelivery && (kind == "response.done" || kind == "response.completed")
         var suppressed = false
-        val toEmit = mutableListOf<VoiceCallEvent>()
+        val toEmit = mutableListOf<HeldItem>()
+        fun accept(chunk: VoicePcmChunk) {
+            if (directAudioDelivery) {
+                if (pcmRms(chunk.pcm) >= 300) micEpoch++
+                toEmit.add(HeldItem.Audio(chunk))
+            } else queuePcmLocked(chunk)
+        }
         synchronized(lock) {
             val wasHolding = replyGate.holding
             val prevItem = replyGate.item
@@ -623,28 +655,50 @@ internal class RealtimeVoiceCall(
             replyGate.onEvent(event, replying, responseId)
             applyReplyFlushLocked()
             if (wasHolding && !replyGate.holding) {
-                if (replyGate.confirmed && waitingItems.isNotEmpty()) {
-                    for (h in waitingItems) {
-                        when (h) {
-                            is HeldItem.Audio -> queuePcmLocked(h.chunk)
-                            is HeldItem.Event -> toEmit.add(h.ev)
-                        }
-                    }
+                if (replyGate.confirmed && (waitingItems.isNotEmpty() || heldResponseDone.isNotEmpty())) {
+                    // Emit all held audio first, then transcript/other events, then held ResponseDone.
+                    for (h in waitingItems) if (h is HeldItem.Audio) accept(h.chunk)
+                    for (h in waitingItems) if (h is HeldItem.Event) toEmit.add(h)
+                    for (doneId in heldResponseDone) toEmit.add(HeldItem.Event(VoiceCallEvent.ResponseDone(doneId)))
                 }
                 waitingItems.clear()
                 waitingBytes = 0
+                heldResponseDone.clear()
+            }
+            if (responseFinished) {
+                if (responseId != null) {
+                    if (completedResponses.size >= ReplyGate.MAX_IDS && responseId !in completedResponses) {
+                        completedResponses.firstOrNull()?.let(completedResponses::remove)
+                    }
+                    completedResponses.add(responseId)
+                }
+                when (replyGate.wordsVerdict()) {
+                    ReplyGate.VERDICT_HOLD -> heldResponseDone.add(responseId)
+                    ReplyGate.VERDICT_PLAY -> toEmit.add(HeldItem.Event(VoiceCallEvent.ResponseDone(responseId)))
+                    else -> Unit
+                }
             }
             if (kind == "hatch.voice.input_suppressed" && prevItem != null && replyGate.item == null) {
                 suppressed = true
             }
         }
-        for (ev in toEmit) onEvent(ev)
+        fun deliver() {
+            for (item in toEmit) when (item) {
+                is HeldItem.Audio -> if (this::sinkRef.isInitialized) sinkRef.writePcm(item.chunk) else Unit
+                is HeldItem.Event -> onEvent(item.ev)
+            }
+            toEmit.clear()
+        }
+        deliver()
         if (suppressed) onEvent(VoiceCallEvent.InputSuppressed)
 
         val pcm = extractAudioFromEvent(event)
         if (pcm != null && pcm.isNotEmpty()) {
             val allZero = pcm.all { it == 0.toByte() }
             synchronized(lock) {
+                if (directAudioDelivery && responseId != null && responseId in completedResponses) {
+                    return
+                }
                 if (allZero && playbackBytes == 0 && waitingBytes == 0) {
                     if (ready.isCompleted) {
                         replyGate.audioVerdict(event, responseId)
@@ -662,10 +716,11 @@ internal class RealtimeVoiceCall(
                             waitingBytes += pcm.size
                         }
                     }
-                    else -> queuePcmLocked(VoicePcmChunk(responseId, pcm))
+                    else -> accept(VoicePcmChunk(responseId, pcm))
                 }
             }
         }
+        deliver()
     }
 
     private fun updateWorkingLocked(workingNow: Boolean) {
@@ -714,6 +769,7 @@ internal class RealtimeVoiceCall(
         } else if (flushWait) {
             waitingItems.clear()
             waitingBytes = 0
+            heldResponseDone.clear()
         }
     }
 
@@ -729,6 +785,7 @@ internal class RealtimeVoiceCall(
     private fun flushAllPlaybackLocked() {
         waitingItems.clear()
         waitingBytes = 0
+        heldResponseDone.clear()
         playbackQueue.clear()
         playbackBytes = 0
         audibleFrames = 0
@@ -870,7 +927,7 @@ internal class RealtimeVoiceCall(
                 return
             }
             val thinking = synchronized(lock) { working || activeTurns.isNotEmpty() }
-            if (ready.isCompleted && silenceTimer.expired(thinking || heldByServer || isSpeakingOrResponseOpen())) {
+            if (manageSilence && ready.isCompleted && silenceTimer.expired(thinking || heldByServer || isSpeakingOrResponseOpen())) {
                 stopRequested.complete(VoiceCallEnd.IDLE_TIMEOUT)
                 return
             }

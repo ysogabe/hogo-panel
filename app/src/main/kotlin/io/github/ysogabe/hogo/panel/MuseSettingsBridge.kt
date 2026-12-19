@@ -45,5 +45,14 @@ object NoOpMuseSettingsBridge : MuseSettingsBridge {
 }
 
 object MuseSettingsBridgeHolder {
+    @Volatile var activator: (() -> MuseSettingsBridge)? = null
+    @Volatile var deactivator: (() -> Unit)? = null
+
+    fun activate(): MuseSettingsBridge = activator?.invoke()?.also { current = it } ?: current
+
+    fun teardownIfOff() {
+        deactivator?.invoke()
+    }
+
     @Volatile var current: MuseSettingsBridge = NoOpMuseSettingsBridge
 }

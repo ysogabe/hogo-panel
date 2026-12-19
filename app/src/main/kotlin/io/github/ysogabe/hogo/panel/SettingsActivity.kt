@@ -1,6 +1,9 @@
 package io.github.ysogabe.hogo.panel
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.os.Build
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
@@ -38,9 +41,8 @@ class SettingsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        bridge.setListener { snapshot ->
-            runOnUiThread { if (resumed) render(snapshot) }
-        }
+        bridge = MuseSettingsBridgeHolder.current
+        attachBridgeListener()
         render(bridge.snapshot())
     }
 
@@ -48,6 +50,10 @@ class SettingsActivity : Activity() {
         resumed = false
         bridge.stopPairing()
         bridge.setListener(null)
+        if (prefs.voiceRoute == VoiceRoute.OFF) {
+            MuseSettingsBridgeHolder.teardownIfOff()
+            bridge = MuseSettingsBridgeHolder.current
+        }
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onPause()
     }
@@ -107,8 +113,7 @@ class SettingsActivity : Activity() {
             "ペアリング開始",
             route == VoiceRoute.MUSE && (state == MusePartnerState.TOKEN_SAVED || state == MusePartnerState.INVALIDATED),
         ) {
-            bridge.startPairing()
-            render(bridge.snapshot())
+            startPairingWithPermissions()
         }
         if (pairing) body.button("受付を停止") {
             bridge.stopPairing()
@@ -137,8 +142,41 @@ class SettingsActivity : Activity() {
     private fun changeRoute(route: VoiceRoute) {
         prefs.voiceRoute = route
         prefs.autoDisabledAfterCrash = false
+        if (route == VoiceRoute.MUSE && bridge === NoOpMuseSettingsBridge) {
+            bridge = MuseSettingsBridgeHolder.activate()
+            attachBridgeListener()
+        }
         bridge.onRouteChanged(route)
         render(bridge.snapshot())
+    }
+
+    private fun attachBridgeListener() {
+        bridge.setListener { snapshot -> runOnUiThread { if (resumed) render(snapshot) } }
+    }
+
+    private fun startPairingWithPermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val required = arrayOf(Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT)
+            if (required.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
+                requestPermissions(required, REQ_BLE_PERMS)
+                return
+            }
+        }
+        bridge.startPairing()
+        render(bridge.snapshot())
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode != REQ_BLE_PERMS) return
+        if (results.size == 2 && results.all { it == PackageManager.PERMISSION_GRANTED }) {
+            bridge.startPairing()
+            render(bridge.snapshot())
+        } else Toast.makeText(this, "Bluetooth の許可が必要です。", Toast.LENGTH_SHORT).show()
+    }
+
+    private companion object {
+        const val REQ_BLE_PERMS = 2001
     }
 
     private fun LinearLayout.label(value: String, size: Float = 16f) {

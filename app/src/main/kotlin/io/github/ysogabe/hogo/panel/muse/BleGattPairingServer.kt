@@ -34,8 +34,9 @@ class BleGattPairingServer(
     private val onStatusUpdate: (String) -> Unit,
     private val onPairedSuccess: (SavedPairing) -> Unit,
     private val onClosed: (PairingEnd) -> Unit,
-    private val changeName: (BluetoothAdapter, String) -> Unit = { bt, name -> bt.name = name },
-    private val restoreName: (BluetoothAdapter, String) -> Unit = changeName,
+    private val changeName: (BluetoothAdapter, String) -> Boolean = { bt, name -> bt.setName(name) },
+    private val restoreName: (BluetoothAdapter, String) -> Boolean = changeName,
+    private val onPeerCountChanged: (Int) -> Unit = {},
 ) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -144,11 +145,12 @@ class BleGattPairingServer(
         val identity = store.loadOrCreateIdentity()
 
         savedAdapterName = try { bt.name } catch (_: Exception) { null }
-        if (savedAdapterName != null) {
-            try {
-                changeName(bt, identity.bleName)
-            } catch (_: Exception) {
-            }
+        if (savedAdapterName == null) {
+            throw IllegalStateException("Bluetooth名を取得できませんでした")
+        }
+        val renamed = try { changeName(bt, identity.bleName) } catch (_: Exception) { false }
+        if (!renamed) {
+            throw IllegalStateException("Bluetooth名の変更に失敗しました")
         }
 
         val pairingSession = PairingSession(
@@ -175,10 +177,10 @@ class BleGattPairingServer(
             network = setupNet,
             onStatusLog = onStatusUpdate,
             provision = { creds, commit ->
-                val record = verifyProvision(creds, identity.setupNodeId, sdkToken)
+                val (record, vmName) = verifyProvision(creds, identity.setupNodeId, sdkToken)
                 check(commit {
                     state.save(generation) {
-                        store.saveNewPairing(record)
+                        store.saveNewPairing(record, vmName)
                         saved = record
                     }
                 }) { "Pairing closed before save" }
@@ -205,12 +207,14 @@ class BleGattPairingServer(
             var mtu: Int = BleFraming.MAX_PACKET_BYTES + 3,
             var notifying: Boolean = false,
         )
+        val connectedAddresses = mutableSetOf<String>()
         val peers = mutableMapOf<String, PeerSettings>()
         fun peer(address: String): PeerSettings? = peers[address] ?: if (peers.size < 4) {
             PeerSettings().also { peers[address] = it }
         } else {
             null
         }
+        fun currentPeerCount(): Int = if (activeDevice != null) 1 else connectedAddresses.size
         val gattCallback = object : BluetoothGattServerCallback() {
             override fun onServiceAdded(status: Int, service: BluetoothGattService) {
                 mainHandler.post {
@@ -220,16 +224,51 @@ class BleGattPairingServer(
                             stop(PairingEnd.START_FAILED)
                             return@post
                         }
-                        if (runCatching { startAdvertising(adv, callback) }.isFailure) {
-                            stop(PairingEnd.START_FAILED)
-                        }
                     }
+                    Thread({
+                        var matched = false
+                        val deadline = System.currentTimeMillis() + 800L
+                        while (state.isActive(generation)) {
+                            val currentName = try { bt.name } catch (_: Exception) { null }
+                            if (currentName == identity.bleName) {
+                                matched = true
+                                break
+                            }
+                            if (System.currentTimeMillis() >= deadline) break
+                            try { Thread.sleep(50L) } catch (_: InterruptedException) { break }
+                        }
+                        mainHandler.post {
+                            synchronized(this@BleGattPairingServer) {
+                                if (!state.isActive(generation)) return@post
+                                if (!matched) {
+                                    stop(PairingEnd.START_FAILED)
+                                    return@post
+                                }
+                                if (runCatching { startAdvertising(adv, callback) }.isFailure) {
+                                    stop(PairingEnd.START_FAILED)
+                                }
+                            }
+                        }
+                    }, "muse-ble-name-wait").apply { isDaemon = true }.start()
                 }
             }
 
             override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
                 synchronized(this@BleGattPairingServer) {
-                    if (newState == BluetoothProfile.STATE_DISCONNECTED) peers.remove(device.address)
+                    if (!state.isCurrent(generation)) return
+                    when (newState) {
+                        BluetoothProfile.STATE_DISCONNECTED -> {
+                            peers.remove(device.address)
+                            if (connectedAddresses.remove(device.address)) {
+                                publishPeerCount(generation, currentPeerCount())
+                            }
+                        }
+                        BluetoothProfile.STATE_CONNECTED -> {
+                            if (connectedAddresses.size < 16 && connectedAddresses.add(device.address)) {
+                                publishPeerCount(generation, currentPeerCount())
+                            }
+                        }
+                    }
                     if (newState == BluetoothProfile.STATE_DISCONNECTED &&
                         state.owns(generation, device.address)
                     ) {
@@ -295,6 +334,7 @@ class BleGattPairingServer(
                         notifying = settings.notifying
                         negotiatedMtu = settings.mtu
                         peers.keys.retainAll(setOf(device.address))
+                        publishPeerCount(generation, 1)
                         ctrl.onWrite(value)
                     }
                 }
@@ -398,13 +438,11 @@ class BleGattPairingServer(
         creds: BleProvisionCredentials,
         setupNodeId: String,
         sdkToken: String?,
-    ): SavedPairing {
+    ): Pair<SavedPairing, String> {
         val apiUrl = creds.apiUrl.takeIf { it.startsWith("https://") } ?: ""
         val apiUrlV2 = creds.apiUrlV2.takeIf { it.startsWith("https://") } ?: ""
-        val (vms, _) = MuseApi.fetchVmsWithStatus(creds.accessToken, ServerHosts.apiRoot(apiUrlV2))
-        if (vms.isEmpty()) {
-            throw ProvisionFailedException("auth_failed")
-        }
+        val (vms, _) = MuseApi.fetchVmsWithStatus(creds.accessToken, ServerHosts.apiRoot(apiUrlV2.ifEmpty { apiUrl }))
+        val vm = MuseApi.selectVm(vms, creds.preferredVmId) ?: throw ProvisionFailedException("auth_failed")
         return SavedPairing(
             accessToken = creds.accessToken,
             refreshToken = creds.refreshToken,
@@ -412,11 +450,11 @@ class BleGattPairingServer(
             apiUrl = apiUrl,
             apiUrlV2 = apiUrlV2,
             noiseHost = creds.noiseHost,
-            accessTokenSavedAt = System.currentTimeMillis() / 1000L,
+            accessTokenSavedAt = System.currentTimeMillis(),
             sdkTokenHint = if (sdkToken.isNullOrEmpty()) "none" else "configured",
             nodeId = setupNodeId,
             preferredVmId = creds.preferredVmId,
-        )
+        ) to vm.vmName
     }
 
     @Synchronized
@@ -424,9 +462,15 @@ class BleGattPairingServer(
         if (state.isCurrent(generation) && !state.isComplete(generation)) stop(reason)
     }
 
+    private fun publishPeerCount(generation: Long, count: Int) {
+        mainHandler.post { if (state.isCurrent(generation)) onPeerCountChanged(count) }
+    }
+
     @Synchronized
     fun stop(reason: PairingEnd = PairingEnd.STOPPED) {
         state.stop()
+        if (Looper.myLooper() == mainHandler.looper) onPeerCountChanged(0)
+        else mainHandler.post { onPeerCountChanged(0) }
         timeoutRunnable?.let(mainHandler::removeCallbacks)
         timeoutRunnable = null
         val callback = advertiseCallback

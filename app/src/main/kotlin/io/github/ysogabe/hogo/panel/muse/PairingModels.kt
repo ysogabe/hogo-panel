@@ -114,7 +114,7 @@ data class SavedPairing(
 interface MusePairingStore {
     fun loadSdkToken(): String?
     fun loadOrCreateIdentity(): GadgetIdentity
-    fun saveNewPairing(pairing: SavedPairing)
+    fun saveNewPairing(pairing: SavedPairing, vmName: String = "")
 }
 
 internal fun validCredential(value: String): Boolean =

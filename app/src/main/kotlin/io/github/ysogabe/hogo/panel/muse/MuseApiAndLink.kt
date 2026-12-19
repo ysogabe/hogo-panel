@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -482,9 +483,21 @@ class LinkSession(
     private val vmAuthToken: String,
     private val appId: String? = null,
     private val ownerGuard: () -> Boolean = { true },
+    internal val testWsUrl: String? = null,
+    internal val testClient: OkHttpClient? = null,
 ) {
     init {
         require(ServerHosts.noiseAllowed(noiseHost) && noiseHost.isNotEmpty()) { "Invalid Muse Noise host" }
+        if (testWsUrl != null) {
+            val normalized = when {
+                testWsUrl.startsWith("ws://") -> "http://" + testWsUrl.removePrefix("ws://")
+                testWsUrl.startsWith("http://") -> testWsUrl
+                else -> throw IllegalArgumentException("Invalid loopback URL")
+            }
+            val parsed = normalized.toHttpUrl()
+            require(parsed.host == "127.0.0.1" && parsed.username.isEmpty() && parsed.password.isEmpty() &&
+                parsed.port in 1..65535) { "Invalid loopback URL" }
+        }
         require(validCredential(vmAuthToken) && validVmId(vmId)) { "Invalid Muse credentials" }
     }
 
@@ -534,12 +547,19 @@ class LinkSession(
         if (!isOwned()) return LinkOutcome.CLOSED
         val upgradeStatus = CompletableDeferred<Int>()
         val req = Request.Builder()
-            .url(buildNoiseUrl())
+            .url(testWsUrl ?: buildNoiseUrl())
             .header("Authorization", "Bearer $vmAuthToken")
             .header("User-Agent", MuseApi.userAgent())
             .build()
 
-        val socket = MuseApi.httpClient.newWebSocket(req, object : WebSocketListener() {
+        val client = if (testWsUrl == null) MuseApi.httpClient else {
+            (testClient ?: MuseApi.httpClient).newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .proxy(java.net.Proxy.NO_PROXY)
+                .build()
+        }
+        val socket = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 upgradeStatus.complete(101)
             }

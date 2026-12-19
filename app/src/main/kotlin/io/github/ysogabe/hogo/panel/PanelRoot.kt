@@ -18,6 +18,14 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
+interface PanelVoiceCallbacks {
+    fun onMicTapped()
+    fun onVoiceOverlayTapped()
+    fun onVoiceEndTapped()
+    fun onVoiceStopRequired()
+    fun onNoticeDrawn(token: Long)
+}
+
 /**
  * ホーム（[PanelView]）と既存の低輝度時計（[FlipClockView]）を重ね、タッチとタイマーを [PanelController] へ中継する。
  * 子 View には一切タッチを渡さない。時計の最初のタッチは、全ての指が離れるまで消費してホームへ戻るだけ。
@@ -46,6 +54,7 @@ class PanelRoot(
     private val controller = PanelController(model, this, { SystemClock.elapsedRealtime() }, ::localNow)
         .apply { settingsVisible = true }
     private val home = PanelView(context, model, controller)
+    var voiceCallbacks: PanelVoiceCallbacks? = null
     private val clock = FlipClockView(context)
     private val timers = PanelTimer.entries.associateWith { timer -> Runnable { controller.onTimer(timer) } }
     private val brightness = WindowBrightnessController(context, ::localNow, onBrightness) { factor ->
@@ -69,6 +78,7 @@ class PanelRoot(
     }
 
     init {
+        home.onNoticeDrawn = { token -> voiceCallbacks?.onNoticeDrawn(token) }
         setBackgroundColor(Color.BLACK)
         isMotionEventSplittingEnabled = false
         addView(home, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -88,6 +98,7 @@ class PanelRoot(
         resumed = false
         brightness.stop()
         fetcher?.pause()
+        voiceCallbacks?.onVoiceStopRequired()
         controller.pause()
         stopEverything()
     }
@@ -117,6 +128,7 @@ class PanelRoot(
     }
 
     override fun onDetachedFromWindow() {
+        voiceCallbacks?.onVoiceStopRequired()
         controller.stopVoiceImmediately()
         fetcher?.pause()
         stopEverything()
@@ -130,7 +142,27 @@ class PanelRoot(
 
     // ---- PanelHost ----
 
+    fun setMicVisible(visible: Boolean) {
+        controller.micVisible = visible
+        home.invalidate()
+    }
+
+    fun applyVoiceState(state: VoiceOverlayState) {
+        val wasActive = home.voiceState.active
+        home.voiceState = state
+        if (state.active && !wasActive) controller.onVoiceStarted()
+        if (!state.active && wasActive) controller.onVoiceEnded()
+        home.invalidate()
+    }
+
+    override fun onMicTapped() { voiceCallbacks?.onMicTapped() }
+    override fun onVoiceOverlayTapped() { voiceCallbacks?.onVoiceOverlayTapped() }
+    override fun onVoiceEndTapped() { voiceCallbacks?.onVoiceEndTapped() }
+    override fun onVoiceStopRequired() { voiceCallbacks?.onVoiceStopRequired() }
+
     override fun onOpenSettings() {
+        voiceCallbacks?.onVoiceStopRequired()
+        controller.stopVoiceImmediately()
         context.startActivity(Intent(context, SettingsActivity::class.java))
     }
 
@@ -155,6 +187,7 @@ class PanelRoot(
     override fun onClockChanged(clockOn: Boolean) {
         brightness.setClock(clockOn)
         if (clockOn) {
+            voiceCallbacks?.onVoiceStopRequired()
             clock.badges = model.clockBadges()
             home.visibility = INVISIBLE
             clock.visibility = VISIBLE
