@@ -2,6 +2,8 @@ package io.github.ysogabe.hogo.panel
 
 import android.app.Activity
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -12,12 +14,19 @@ import android.view.WindowManager
  * あれば API モードで、debug ビルドだけが 127.0.0.1 の Mock API から投薬予定を取る。
  */
 class MainActivity : Activity() {
+    private lateinit var prefs: PanelPrefs
+    private val handler = Handler(Looper.getMainLooper())
+    private val markStable = Runnable { MuseCrashGuard.markStable(prefs) }
     private lateinit var root: PanelRoot
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        root = PanelRoot(this, ApiConfig.load(filesDir)) { level -> applyBrightness(level) }
+        prefs = SharedPrefsPanelPrefs(this)
+        if (MuseCrashGuard.onAppStart(prefs)) {
+            handler.postDelayed(markStable, MuseCrashGuard.STABLE_WINDOW_MS)
+        }
+        root = PanelRoot(this, ApiConfig.load(filesDir), prefs) { level -> applyBrightness(level) }
         setContentView(root)
         hideSystemBars()
     }
@@ -29,6 +38,8 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        handler.removeCallbacks(markStable)
+        MuseCrashGuard.onCleanPause(prefs)
         root.pause()
         super.onPause()
     }

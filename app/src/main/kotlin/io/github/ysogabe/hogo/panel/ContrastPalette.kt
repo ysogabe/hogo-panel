@@ -31,6 +31,17 @@ enum class PanelColor(val dark: Int, val bright: Int) {
     TOAST_TEXT(0xFF2D3B22.toInt(), 0xFF17230C.toInt()),
     TOAST_UNDO(0xFF354E29.toInt(), 0xFF203A0F.toInt()),
     FOCUS(0xFFAAC2ED.toInt(), 0xFFCDE4FF.toInt()),
+    VOICE_FILL(0xFF202929.toInt(), 0xFF111D1D.toInt()),
+    VOICE_BORDER(0xFF829B9B.toInt(), 0xFFB5DADA.toInt()),
+    VOICE_TEXT(0xFFFAFFFF.toInt(), 0xFFFFFFFF.toInt()),
+    VOICE_SUB(0xFFCCDADA.toInt(), 0xFFE0F6F6.toInt()),
+    VOICE_CHIP_FILL(0xFF344646.toInt(), 0xFF223333.toInt()),
+    VOICE_CHIP_TEXT(0xFFF4FFFF.toInt(), 0xFFFFFFFF.toInt()),
+    VOICE_CLOUD_FILL(0xFF44351D.toInt(), 0xFF30220C.toInt()),
+    VOICE_CLOUD_BORDER(0xFFCFAB63.toInt(), 0xFFFFE09A.toInt()),
+    VOICE_CLOUD_TEXT(0xFFFFF4D7.toInt(), 0xFFFFF9E8.toInt()),
+    VOICE_ERR_FILL(0xFF432821.toInt(), 0xFF2D1815.toInt()),
+    VOICE_ERR_BORDER(0xFFD99D8C.toInt(), 0xFFFFBAA8.toInt()),
     PRESS(0x22FFFFFF, 0x22FFFFFF),
 }
 

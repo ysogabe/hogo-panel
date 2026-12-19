@@ -38,6 +38,23 @@ object PanelLayout {
     val header = Box(0f, 0f, ClockMath.BASE_WIDTH, HEADER_HEIGHT)
     val clockButton = Box(874f, 8f, 60f, 60f)
 
+    val settingsButton = Box(806f, 8f, 60f, 60f)
+    val micButton = Box(738f, 8f, 60f, 60f)
+    val voiceBar = Box(24f, 304f, 912f, 158f)
+    val voiceEndButton = Box(812f, 343f, 104f, 80f)
+
+    fun headerTimeRight(settingsVisible: Boolean, micVisible: Boolean): Float = when {
+        settingsVisible && micVisible -> 724f
+        settingsVisible -> 792f
+        else -> 852f
+    }
+
+    fun statusRight(settingsVisible: Boolean, micVisible: Boolean): Float = when {
+        settingsVisible && micVisible -> 624f
+        settingsVisible -> 692f
+        else -> 752f
+    }
+
     /** 長押しでシナリオ選択を開く範囲（時計ボタンを除くヘッダー）。 */
     val headerHold = Box(0f, 0f, 874f, HEADER_HEIGHT)
 
@@ -149,6 +166,10 @@ object PanelLayout {
 /** タッチの対象。押し始めと離した位置で同じ対象のときだけ操作として扱う。 */
 sealed interface Hit {
     data object ClockButton : Hit
+    data object SettingsButton : Hit
+    data object MicButton : Hit
+    data object VoiceOverlayBody : Hit
+    data object VoiceEndButton : Hit
     data object HeaderHold : Hit
     data class Med(val occurrenceKey: String) : Hit
     data class Care(val index: Int) : Hit
@@ -164,8 +185,21 @@ sealed interface Hit {
 }
 
 object PanelHits {
-    fun at(model: PanelModel, x: Float, y: Float, nowMs: Long): Hit? {
+    fun at(
+        model: PanelModel,
+        x: Float,
+        y: Float,
+        nowMs: Long,
+        micVisible: Boolean = false,
+        voiceActive: Boolean = false,
+        settingsVisible: Boolean = false,
+    ): Hit? {
         if (model.screen != Screen.HOME) return null
+        if (voiceActive) return when {
+            PanelLayout.voiceEndButton.contains(x, y) -> Hit.VoiceEndButton
+            PanelLayout.voiceBar.contains(x, y) -> Hit.VoiceOverlayBody
+            else -> Hit.Swallow
+        }
         if (model.menuOpen) return menuHit(x, y)
         val confirmation = model.confirmation
         if (confirmation != null) return dialogHit(model, x, y, nowMs)
@@ -173,7 +207,7 @@ object PanelHits {
         if (toast != null && PanelLayout.toast.contains(x, y)) {
             return if (toast.undo != null && PanelLayout.toastUndoHit.contains(x, y)) Hit.ToastUndo else Hit.Swallow
         }
-        return homeHit(model, x, y)
+        return homeHit(model, x, y, micVisible, settingsVisible)
     }
 
     private fun menuHit(x: Float, y: Float): Hit {
@@ -193,8 +227,10 @@ object PanelHits {
         }
     }
 
-    private fun homeHit(model: PanelModel, x: Float, y: Float): Hit? {
+    private fun homeHit(model: PanelModel, x: Float, y: Float, micVisible: Boolean, settingsVisible: Boolean): Hit? {
         if (PanelLayout.clockButton.contains(x, y)) return Hit.ClockButton
+        if (settingsVisible && PanelLayout.settingsButton.contains(x, y)) return Hit.SettingsButton
+        if (micVisible && PanelLayout.micButton.contains(x, y)) return Hit.MicButton
         if (PanelLayout.headerHold.contains(x, y)) return Hit.HeaderHold
         val warnings = model.shownWarnings()
         PanelLayout.medBoxes(warnings.size, model.hiddenWarningCount() > 0).forEachIndexed { i, box ->

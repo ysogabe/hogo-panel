@@ -2,6 +2,7 @@ package io.github.ysogabe.hogo.panel
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
@@ -26,6 +27,7 @@ import java.util.concurrent.TimeUnit
 class PanelRoot(
     context: Context,
     apiConfig: ApiConfig.Loaded,
+    private val prefs: PanelPrefs = SharedPrefsPanelPrefs(context),
     /** 全画面共通のウィンドウ輝度。null は端末の明るさ設定に戻す。 */
     private val onBrightness: (level: Float?) -> Unit,
 ) : FrameLayout(context), PanelHost {
@@ -42,6 +44,7 @@ class PanelRoot(
         }
     }
     private val controller = PanelController(model, this, { SystemClock.elapsedRealtime() }, ::localNow)
+        .apply { settingsVisible = true }
     private val home = PanelView(context, model, controller)
     private val clock = FlipClockView(context)
     private val timers = PanelTimer.entries.associateWith { timer -> Runnable { controller.onTimer(timer) } }
@@ -114,6 +117,7 @@ class PanelRoot(
     }
 
     override fun onDetachedFromWindow() {
+        controller.stopVoiceImmediately()
         fetcher?.pause()
         stopEverything()
         super.onDetachedFromWindow()
@@ -125,6 +129,10 @@ class PanelRoot(
     }
 
     // ---- PanelHost ----
+
+    override fun onOpenSettings() {
+        context.startActivity(Intent(context, SettingsActivity::class.java))
+    }
 
     override fun requestRedraw() {
         home.invalidate()

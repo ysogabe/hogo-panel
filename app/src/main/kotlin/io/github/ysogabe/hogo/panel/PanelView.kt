@@ -35,6 +35,26 @@ class PanelView(
     private val path = Path()
     private val rect = RectF()
 
+    private var lastPostedNoticeToken = 0L
+    private var sanitizedUserText = ""
+    private var sanitizedReplyText = ""
+    var onNoticeDrawn: ((Long) -> Unit)? = null
+    var voiceState = VoiceOverlayState()
+        set(value) {
+            field = value
+            if (!value.active) {
+                lastPostedNoticeToken = 0L
+                sanitizedUserText = ""
+                sanitizedReplyText = ""
+            } else {
+                sanitizedUserText = VoiceTextSanitizer.sanitize(value.userText, VoiceTextSanitizer.MAX_USER_CHARS)
+                val fullReply = VoiceTextSanitizer.sanitize(value.replyText, VoiceTextSanitizer.MAX_REPLY_CHARS)
+                // 30fps パルス中でも毎フレーム 2000 字を測らないよう、描画対象は末尾の新しい部分を優先する。
+                sanitizedReplyText = if (fullReply.length > 120) "…" + fullReply.takeLast(119) else fullReply
+            }
+            invalidate()
+        }
+
     override fun onDraw(canvas: Canvas) {
         val now = SystemClock.elapsedRealtime()
         val stage = Stage.fit(width.toFloat(), height.toFloat())
@@ -53,6 +73,7 @@ class PanelView(
             model.confirmation != null -> drawDialog(canvas, now)
             else -> model.activeToast(now)?.let { drawToast(canvas, it) }
         }
+        if (voiceState.active) drawVoiceOverlay(canvas, voiceState)
         canvas.restore()
     }
 
@@ -61,17 +82,85 @@ class PanelView(
     private fun drawHeader(c: Canvas) {
         drawIcon(c, Icon.CAT, Box(26f, 24f, 28f, 28f), HEADER_ICON, 1.8f)
         drawText(c, "こむぎ", 66f, 38f, 25f, HEADER_NAME, bold = true)
-        drawText(c, localTimeText(), 852f, 38f, 26f, HEADER_TIME, Paint.Align.RIGHT)
+        val timeRight = PanelLayout.headerTimeRight(controller.settingsVisible, controller.micVisible)
+        val statusRight = PanelLayout.statusRight(controller.settingsVisible, controller.micVisible)
+        drawText(c, localTimeText(), timeRight, 38f, 26f, HEADER_TIME, Paint.Align.RIGHT, maxWidth = timeRight - statusRight - 8f)
         // API モードの状態（時計には出さない）。時刻の左に、名前との間へ収まるよう末尾を「…」で切る。
         model.statusText()?.let {
-            drawText(c, it, STATUS_RIGHT, 38f, 22f, STATUS_TEXT, Paint.Align.RIGHT, maxWidth = STATUS_RIGHT - STATUS_LEFT, ellipsize = true)
+            drawText(c, it, statusRight, 38f, 22f, STATUS_TEXT, Paint.Align.RIGHT, maxWidth = statusRight - STATUS_LEFT, ellipsize = true)
         }
+        if (controller.settingsVisible) drawVoiceHeaderButton(c, PanelLayout.settingsButton, Hit.SettingsButton)
+        if (controller.micVisible) drawVoiceHeaderButton(c, PanelLayout.micButton, Hit.MicButton)
         val button = PanelLayout.clockButton
         if (controller.pressed == Hit.ClockButton) {
             fill.color = PRESS
             c.drawCircle(button.centerX, button.centerY, button.width / 2f, fill)
         }
         drawIcon(c, Icon.CLOCK, Box(button.centerX - 13.5f, button.centerY - 13.5f, 27f, 27f), HEADER_BUTTON, 1.7f)
+    }
+
+    private fun drawVoiceOverlay(c: Canvas, state: VoiceOverlayState) {
+        val box = PanelLayout.voiceBar
+        val error = state.phase == VoicePhase.ERROR
+        fun color(role: PanelColor) = palette.color(role)
+        roundBox(c, box, 20f,
+            color(if (error) PanelColor.VOICE_ERR_FILL else PanelColor.VOICE_FILL),
+            color(if (error) PanelColor.VOICE_ERR_BORDER else PanelColor.VOICE_BORDER))
+        val chip = Box(44f, 318f, 136f, 32f)
+        roundBox(c, chip, 10f, color(PanelColor.VOICE_CHIP_FILL), null)
+        drawText(c, MuseText.phaseLabel(state.phase), chip.centerX, chip.centerY, 18f,
+            color(PanelColor.VOICE_CHIP_TEXT), Paint.Align.CENTER)
+        val cloud = Box(192f, 318f, 348f, 32f)
+        roundBox(c, cloud, 10f, color(PanelColor.VOICE_CLOUD_FILL), color(PanelColor.VOICE_CLOUD_BORDER))
+        drawText(c, MuseText.CLOUD_NOTICE, cloud.centerX, cloud.centerY, 18f,
+            color(PanelColor.VOICE_CLOUD_TEXT), Paint.Align.CENTER)
+        if (error) {
+            drawText(c, MuseText.errorLabel(state.errorText), 44f, 390f, 24f,
+                color(PanelColor.VOICE_TEXT), maxWidth = 744f, ellipsize = true)
+        } else {
+            drawText(c, sanitizedUserText, 44f, 378f, 22f, color(PanelColor.VOICE_SUB), maxWidth = 744f, ellipsize = true)
+            drawText(c, sanitizedReplyText, 44f, 420f, 24f, color(PanelColor.VOICE_TEXT), maxWidth = 744f, ellipsize = true)
+        }
+        val end = PanelLayout.voiceEndButton
+        roundBox(c, end, 14f, color(PanelColor.VOICE_CHIP_FILL), color(PanelColor.VOICE_BORDER))
+        if (controller.pressed == Hit.VoiceEndButton) pressOverlay(c, end, 14f)
+        drawText(c, MuseText.END, end.centerX, end.centerY, 24f, color(PanelColor.VOICE_CHIP_TEXT), Paint.Align.CENTER)
+
+        val token = state.noticeToken
+        if (state.phase == VoicePhase.NOTICE_WAIT && token != 0L && token != lastPostedNoticeToken) {
+            lastPostedNoticeToken = token
+            post {
+                if (voiceState.phase == VoicePhase.NOTICE_WAIT && voiceState.noticeToken == token) {
+                    onNoticeDrawn?.invoke(token)
+                }
+            }
+        }
+    }
+
+    private fun drawVoiceHeaderButton(c: Canvas, box: Box, hit: Hit) {
+        if (controller.pressed == hit) pressOverlay(c, box, 30f)
+        val x = box.centerX
+        val y = box.centerY
+        stroke.color = HEADER_BUTTON
+        stroke.strokeWidth = 2f
+        if (hit == Hit.MicButton) {
+            c.drawRoundRect(x - 5f, y - 14f, x + 5f, y + 4f, 5f, 5f, stroke)
+            c.drawArc(x - 10f, y - 7f, x + 10f, y + 9f, 0f, 180f, false, stroke)
+            c.drawLine(x, y + 9f, x, y + 14f, stroke)
+            c.drawLine(x - 5f, y + 14f, x + 5f, y + 14f, stroke)
+        } else {
+            c.drawCircle(x, y, 4f, stroke)
+            path.reset()
+            for (step in 0 until 32) {
+                val angle = step * Math.PI / 16
+                val radius = if (step % 4 in 1..2) 14f else 11f
+                val px = x + radius * kotlin.math.cos(angle).toFloat()
+                val py = y + radius * kotlin.math.sin(angle).toFloat()
+                if (step == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            path.close()
+            c.drawPath(path, stroke)
+        }
     }
 
     private fun localTimeText(): String {
@@ -399,7 +488,6 @@ class PanelView(
     private val PRESS get() = palette.color(PanelColor.PRESS)
 
     private companion object {
-        const val STATUS_RIGHT = 752f
         const val STATUS_LEFT = 190f
     }
 }
