@@ -10,6 +10,18 @@ Hogo Panel（applicationId `io.github.ysogabe.hogo.panel`）のビルドと導�
 
 既存のJDK17とSDK35で `./gradlew testDebugUnitTest assembleDebug lintDebug assembleRelease` が成功。単体テスト324件、失敗0・スキップ0。lintはエラー0・既存警告3件です。releaseはversionCode 9 / versionName 0.6.0、aapt2で権限・ネットワーク属性・debuggableが無いことを確認。debug APKは通常の出力先に生成しています。親担当がShow 5へ導入し、268luxでcontrast=1.0、時計の数字・日付とホーム/確認画面の明所配色を確認しました。[配色・比率・実機の確認方法](AMBIENT_BRIGHTNESS.md)を参照してください。
 
+### Muse 直結連携（単一ビルド・既定 `off`）の開発機検証（2026-12-19）
+
+同一の単一 APK（versionCode 9 / versionName 0.6.0、flavor 分離なし）に Muse 直結機能（既定 `voice_route=off`）を組み込みました。設計・受け入れ条件・段階検証は [muse-direct/prd.md](muse-direct/prd.md)・[muse-direct/design.md](muse-direct/design.md)・[muse-direct/tasks.md](muse-direct/tasks.md) を参照してください。
+
+- `./gradlew testDebugUnitTest assembleDebug lintDebug assembleRelease`: 成功（単体テスト 383 件、失敗 0・エラー 0・スキップ 0、lint 0 errors / 4 warnings）。
+- `tools/mock-hogo-meter`: `python3 -m unittest` 167 件成功（8.276s）。
+- `bash scripts/test-install.sh`: 全ケース成功。
+- APK サイズ: `app-debug.apk` 12M、`app-release-unsigned.apk` 10M。
+- `aapt2` 検査: debug・release ともに 7 権限のみ（`ACCESS_FINE_LOCATION` なし）。release は 3 ホストの平文禁止＋system CA のみで、`127.0.0.1` 平文許可は debug のみ。
+- 依存関係更新時は `gradle/verification-metadata.xml` と `THIRD_PARTY_NOTICES.md`（および `LICENSES/Apache-2.0.txt`）を同時に更新します。
+- Show 5 実機でのペアリング・Bluetooth 名復元・通話・負荷・`adb exec-in` クォート動作は未実施です。
+
 ## 必要なもの
 
 - JDK 17
@@ -37,28 +49,40 @@ Hogo Panel（applicationId `io.github.ysogabe.hogo.panel`）のビルドと導�
 
 既存の JDK 17（Temurin 17.0.20.1）と Android SDK 35（build-tools 34.0.0）を使い、上の4タスクが成功しました。単体テスト313件、失敗0・スキップ0、lintはエラー0・既存警告3件です。照度と共通制御の21件＋時間帯判定の3件を含みます。release APKはversionCode 8 / versionName 0.5.0で、下のaapt2検査により権限なし・ネットワーク属性なし・debuggableなしを確認しました。対象のShow 5にも導入し、照度による減光、画面切替での維持、背面での解除と復帰を確認しました（[詳しい範囲](AMBIENT_BRIGHTNESS.md#検証範囲2026-10-27実装時)）。
 
-## release APK の検査（通信を持たないことの確認）
+## APK の権限・Network Security Config 検査
 
-投薬予定の取得（API モード）に使う `INTERNET` 権限と、127.0.0.1 だけに平文を許す network security config は `app/src/debug` にだけ置きます。release の APK にそれらが入っていないことを、ビルドのたびに確かめます。
+Muse 直結連携を単一ビルド（flavor 分離なし・既定 `voice_route=off`）に統合したため、debug・release の両方に以下の **7 権限** を含みます（位置情報権限 `ACCESS_FINE_LOCATION` は宣言しません）。
+
+- `android.permission.INTERNET`
+- `android.permission.ACCESS_NETWORK_STATE`
+- `android.permission.RECORD_AUDIO`
+- `android.permission.BLUETOOTH`（`maxSdkVersion="30"`）
+- `android.permission.BLUETOOTH_ADMIN`（`maxSdkVersion="30"`）
+- `android.permission.BLUETOOTH_ADVERTISE`
+- `android.permission.BLUETOOTH_CONNECT`
+
+一方、`127.0.0.1` だけに平文 HTTP を許す設定は `app/src/debug/res/xml/network_security_config.xml` にのみ置きます。`debug` と `release` の両方で、Muse の 3 ホスト（`api.muse.ai`、`hatch-api.meta.ai`、`hatch.metaaivm.com`）が平文禁止・`certificates src="system"` であることを `aapt2` で確認します。
 
 ```sh
-./gradlew assembleRelease     # 署名設定は無いので app-release-unsigned.apk ができる（導入はしない。検査だけ）
-APK=app/build/outputs/apk/release/app-release-unsigned.apk
+./gradlew assembleDebug assembleRelease
+DBG=app/build/outputs/apk/debug/app-debug.apk
+REL=app/build/outputs/apk/release/app-release-unsigned.apk
 
-# aapt2（build-tools）で、権限と属性がマニフェストに無いこと
-aapt2 dump permissions "$APK"                                          # package: の行だけで、uses-permission が出ない
-aapt2 dump xmltree --file AndroidManifest.xml "$APK" \
-  | grep -n "uses-permission\|networkSecurityConfig\|usesCleartextTraffic"   # 何も出ない（grep は終了コード 1）
-aapt2 dump resources "$APK" | grep -i "xml/\|network"                  # 何も出ない（network_security_config が無い）
+# 1. 両 APK が 7 権限のみであること（ACCESS_FINE_LOCATION が無いこと）
+aapt2 dump permissions "$DBG"
+aapt2 dump permissions "$REL"
 
-# apkanalyzer（cmdline-tools）でも同じ
-apkanalyzer manifest print "$APK" | grep -n "uses-permission\|networkSecurityConfig\|usesCleartextTraffic"   # 何も出ない
+# 2. debug の network_security_config.xml（127.0.0.1 平文許可 + Muse 3 ホスト HTTPS/system CA）
+aapt2 dump xmltree --file res/xml/network_security_config.xml "$DBG"
+
+# 3. release の network_security_config（リソース最適化でファイル名が短縮されるため resources で特定する）
+aapt2 dump resources "$REL" | grep -A2 "xml/network_security_config"
+aapt2 dump xmltree --file <上の出力の res/XX.xml> "$REL"
+# -> base-config cleartextTrafficPermitted=false、Muse 3 ホストのみ cleartextTrafficPermitted=false + system CA（127.0.0.1 なし）
 ```
 
-- 比べるときは `app/build/outputs/apk/debug/app-debug.apk` に同じコマンドを実行します。debug だけに `android.permission.INTERNET` と `networkSecurityConfig`（`res/xml/network_security_config.xml`）が出ます。
-- debug の network security config は、`127.0.0.1`（`includeSubdomains="false"`）だけに平文の HTTP を許し、それ以外は既定（禁止）です。`aapt2 dump xmltree --file res/xml/network_security_config.xml app/build/outputs/apk/debug/app-debug.apk` で中身を確かめられます。
-- 0.3.0 の release APK（`app-release-unsigned.apk`、versionCode 6）で、上の検査が通ることを確かめました（`uses-permission`・`networkSecurityConfig`・`usesCleartextTraffic`・`xml/` のリソースが無い）。
-- release には通信の許可が無いので、接続設定ファイルがあっても取得は `NETWORK` の失敗になるはずです（release は `run-as` も使えないので、設定を置く経路自体がありません）。ここは仕組みからの推論で、実機では確かめていません。
+- 0.3.0〜0.6.0（Muse 統合前）では release APK は権限ゼロでした。当時の記録は [0.6.0 の検証](#060の開発機での検証2026-11-01) を参照してください。
+- 2026-12-19 時点の単一ビルド検査では、debug（`res/xml/network_security_config.xml`）・release（`res/8G.xml`）ともに上記 7 権限および NSC の条件を満たすことを確認しています（`allowBackup=false`、`SettingsActivity` `exported=false`）。
 
 ## API モード（debug だけ）
 
@@ -67,12 +91,17 @@ apkanalyzer manifest print "$APK" | grep -n "uses-permission\|networkSecurityCon
 ## 端末への導入
 
 ```sh
-adb devices -l                       # 対象端末のシリアルを確認する
-scripts/install.sh <serial>          # 上書きインストールして起動する
+adb devices -l                                                          # 対象端末のシリアルを確認する
+scripts/install.sh <serial>                                             # 上書きインストールして起動する（既存互換）
+scripts/install.sh --voice-route off <serial>                           # voice_route を off に設定して導入
+scripts/install.sh --voice-route muse --muse-sdk-token-file <f> <serial> # SDK トークンを stdin 経由で配置し muse を有効化
+scripts/install.sh --dry-run --voice-route muse --muse-sdk-token-file <f> <serial> # 実行せず確認（トークンは伏せ字）
 ```
 
 - シリアルは必須です。省略すると何もせず終了します。複数台が接続されていても、指定した 1 台にしか操作しません。
-- `scripts/install.sh` は `adb -s <serial> install -r` と `am start` だけを行います。HOME 指定、権限の付与、設定の変更はしません。
+- オプションなしでは `adb -s <serial> install -r` と `am start` だけを行います。HOME 指定、ランタイム権限の付与はしません。
+- `--muse-sdk-token-file` は `--voice-route muse` との併用が必須で、通常ファイル（非シンボリックリンク・256B 以下・正規表現一致）のみを受け付けます。コマンドライン引数には載せず、標準入力経由で `files/muse/sdk_token.in` へ配置します。
+- `scripts/install.sh` の単体テストは `bash scripts/test-install.sh`（偽 `adb` を使用、実端末には触らない）で実行できます。
 - 手動で行う場合は `adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk` の後に `adb -s <serial> shell am start -n io.github.ysogabe.hogo.panel/.MainActivity`。
 
 ## Wi-Fi デバッグ（ワイヤレス ADB）
