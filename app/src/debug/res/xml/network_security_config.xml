@@ -1,8 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- debug だけ。平文の HTTP は 127.0.0.1（Mock API への adb reverse）だけに許し、それ以外は既定（禁止）のまま。 -->
+<!-- debug ビルドは main の同名ファイルを上書きするため、Muse 3 ホストの制限も必ず重複記載する。 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
+    <!-- 評価用 Mock API（adb reverse）の 127.0.0.1 だけ平文 HTTP を許可する。 -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+    <!-- Muse 通信先は debug でも平文を禁止し、システムの証明書のみを信頼する。 -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">api.muse.ai</domain>
+        <domain includeSubdomains="false">hatch-api.meta.ai</domain>
+        <domain includeSubdomains="false">hatch.metaaivm.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
     </domain-config>
 </network-security-config>

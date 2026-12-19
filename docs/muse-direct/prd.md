@@ -79,7 +79,7 @@
 - **AC12（R17）:** 3 ホスト許可リスト照合、制御リンク未接続、`link.invoke` 全拒否、`MockWebServer`＋Noise 応答側で接続〜1 往復が通る。【自動】
 - **AC13（R18）:** 連続クラッシュ 2 回で `voice_route` が自動 `off` 退避され、15 秒安定または正常停止でカウンタがリセットされる。【自動】
 - **AC14（R20）:** `gradle/verification-metadata.xml` と `THIRD_PARTY_NOTICES.md` が存在し、`echo-muse` 適合テスト（Pairing v5 等）と既存 324 テストが全件通る。【自動】
-- **AC15（R17）:** `aapt2` で `debug` / `release` の権限が期待 6 権限（`INTERNET`, `RECORD_AUDIO`, `BLUETOOTH`, `BLUETOOTH_ADMIN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`）と完全一致し、`ACCESS_FINE_LOCATION` が無いこと。両 NSC に 3 ホスト平文禁止・システム CA 限定があり、`127.0.0.1` 平文許可は `debug` のみにあること。【検査】
+- **AC15（R17）:** `aapt2` で `debug` / `release` の権限が期待 7 権限（`INTERNET`, `ACCESS_NETWORK_STATE`, `RECORD_AUDIO`, `BLUETOOTH`, `BLUETOOTH_ADMIN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`）と完全一致し、`ACCESS_FINE_LOCATION` が無いこと。両 NSC に 3 ホスト平文禁止・システム CA 限定があり、`127.0.0.1` 平文許可は `debug` のみにあること。【検査】
 - **AC16（実機）:** Show 5 でペアリング通し、強制終了後の BT 名復元、1〜2 往復の半二重通話・字幕、パルス＋字幕時の描画と音切れ、離脱直後の録音停止を確認。【実機】
 
 ## 受容リスク・未確認事項

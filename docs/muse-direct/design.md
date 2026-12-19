@@ -155,7 +155,7 @@ stateDiagram-v2
 - `sdk_token_error`: トークン取り込み失敗コード
 
 ### 5.3 Manifest・Network Security Config
-- `app/src/main/AndroidManifest.xml`: `INTERNET`, `RECORD_AUDIO`, `BLUETOOTH` (`maxSdkVersion="30"`), `BLUETOOTH_ADMIN` (`maxSdkVersion="30"`), `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`。`ACCESS_FINE_LOCATION` は宣言しない。`SettingsActivity` は `android:exported="false"`。
+- `app/src/main/AndroidManifest.xml`: `INTERNET`, `ACCESS_NETWORK_STATE`, `RECORD_AUDIO`, `BLUETOOTH` (`maxSdkVersion="30"`), `BLUETOOTH_ADMIN` (`maxSdkVersion="30"`), `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`。`ACCESS_FINE_LOCATION` は宣言しない。`SettingsActivity` は `android:exported="false"`。
 - `app/src/main/res/xml/network_security_config.xml`: `base-config cleartextTrafficPermitted="false"` ＋ Muse 3 ホストの `domain-config`（平文禁止・`certificates src="system"`）。
 - `app/src/debug/res/xml/network_security_config.xml`: `127.0.0.1` の平文許可を維持しつつ、**上記 3 ホストの `domain-config` を重複記載**（`debug` が `main` を上書きするため）。`debug-overrides` やユーザー CA は入れない。
 

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- Muse 通信先は平文を禁止し、システムの証明書のみを信頼する。 -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">api.muse.ai</domain>
+        <domain includeSubdomains="false">hatch-api.meta.ai</domain>
+        <domain includeSubdomains="false">hatch.metaaivm.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>
