@@ -33,4 +33,13 @@ PRD: [prd.md](prd.md) / 設計: [design.md](design.md)
       - debug（`res/xml/network_security_config.xml`）: `base-config cleartextTrafficPermitted=false`、`127.0.0.1`（`includeSubdomains=false`）のみ平文許可、Muse 3 ホスト（`api.muse.ai`, `hatch-api.meta.ai`, `hatch.metaaivm.com`）は平文禁止＋`certificates src="system"`。
       - release（AGP 最適化後 `res/8G.xml`）: `base-config cleartextTrafficPermitted=false`、Muse 3 ホストは平文禁止＋`certificates src="system"`。`127.0.0.1` 平文許可なし。
       - マニフェスト属性: `versionCode=9`, `versionName=0.6.0`, `allowBackup=false`, `SettingsActivity` `exported=false`。
-- **実機（Echo Show 5）:** 未実施（ペアリング・`adb exec-in` クォート動作・BT 名変更反映と強制終了後復元・Keystore `isInsideSecureHardware`・半二重通話と字幕・パルス併用負荷・音切れ・離脱直後の `dumpsys audio` の確認が必要）。
+- **実機（Echo Show 5、2026-12-21 一部確認済み）:**
+  - **確認済み（開発機から Wi-Fi ADB で実施）:**
+    - `scripts/install.sh`: `adb exec-in` が stdin EOF で `mv` 前に切断する実機不具合を特定し、`adb shell -T` ＋ `am force-stop` に修正（`b1155ba`）。`shared_prefs/hogo_panel.xml` 更新、`files/muse/sdk_token.bin`（Keystore AES-GCM 77B）取り込み、`sdk_token.in` 自動削除を確認。
+    - ホーム 960×480 レイアウト（ヘッダー重なりなし、`TOKEN_SAVED` 中はマイク非表示）、設定画面（指紋 8 桁表示・平文非露出・`off` 切替でトークン保持・`解除` 確認ダイアログで `files/muse/` 全削除・`未登録` 遷移）を確認。
+    - BLE ペアリング受付開始（アダプタ改名・広告開始 180s タイマー・`muse_bt_name_backup` 退避・カウントダウン）、通常停止と AC6 強制終了後の再起動による BT 名復元と `muse_bt_name_backup` 自動クリアを確認。
+    - フリップ時計・復帰タップ消費、`MuseCrashGuard` の 15 秒安定による `crash_count` リセット、`dumpsys audio` で録音セッションなし、`AndroidRuntime:E` なしを確認。
+    - 実機で見つかった 2 点を修正し再確認済み:
+      1. Android 11 の `BluetoothAdapter.setName()` が非同期のため、停止・再起動直後に `muse_bt_name_backup` が残る挙動を `MuseRuntimeController` の上限付き再試行（150ms × 最大 10 回）で解消（単体テスト 384 件・lint 0 errors / 4 warnings）。
+      2. `SettingsActivity` のシステムバー非表示化、ボタン横並び化（`受付を停止` を含む全操作がスクロール不要で 960×480 内に収まる）、カウントダウン秒数更新時の View 再構築廃止。
+  - **未実施（スマホ Muse アプリが必要）:** BLE 相手確認（「この相手でよい」）、初回トークン更新、手動マイクタップ → 「クラウド送信」表示 → チャイム → 半二重通話と字幕・タップ割り込み・2 往復 / 120 秒上限、警告パルス併用負荷・音切れ・通話離脱直後の `dumpsys audio`、Keystore `isInsideSecureHardware` の確認。

@@ -46,6 +46,7 @@ class MuseRuntimeController internal constructor(
     private var pairing: RuntimePairing? = null
     private var pairingGeneration = 0L
     private var countdown: Cancelable? = null
+    private var btRestoreRetry: Cancelable? = null
     private var pairingDeadline = 0L
     private var name: String? = null
     private var connected = 0
@@ -146,7 +147,7 @@ class MuseRuntimeController internal constructor(
                     if (generation == pairingGeneration) {
                         pairing = null
                         clearCountdown()
-                        btNameGuard.restoreIfNeeded()
+                        restoreBtNameWithRetry()
                         status = when (reason) {
                             PairingEnd.COMPLETE -> "ペアリングを受信しました。"
                             PairingEnd.STOPPED -> "ペアリング受付を停止しました。"
@@ -188,7 +189,7 @@ class MuseRuntimeController internal constructor(
         pairing = null
         clearCountdown()
         runCatching { server?.stop() }
-        btNameGuard.restoreIfNeeded()
+        restoreBtNameWithRetry()
         if (server != null) status = "ペアリング受付を停止しました。"
         publish()
     }
@@ -240,6 +241,8 @@ class MuseRuntimeController internal constructor(
 
     fun shutdown() = safe {
         onPause()
+        btRestoreRetry?.cancel()
+        btRestoreRetry = null
         destroyed = true
         detachPanel()
         listener = null
@@ -250,11 +253,27 @@ class MuseRuntimeController internal constructor(
 
     private fun ready() = prefs.voiceRoute == VoiceRoute.MUSE && store.partnerState() == MusePartnerState.READY
 
+    private fun restoreBtNameWithRetry(remainingAttempts: Int = BT_RESTORE_MAX_ATTEMPTS) {
+        if (btNameGuard.restoreIfNeeded() || prefs.btNameBackup == null || remainingAttempts <= 0 || destroyed) {
+            btRestoreRetry?.cancel()
+            btRestoreRetry = null
+            return
+        }
+        btRestoreRetry?.cancel()
+        btRestoreRetry = clock.schedule(BT_RESTORE_RETRY_MS) {
+            clock.postMain { safe {
+                if (!destroyed && pairing == null) {
+                    restoreBtNameWithRetry(remainingAttempts - 1)
+                }
+            } }
+        }
+    }
+
     private fun importAndPublish() {
         worker.execute {
             safe { store.importPendingSdkToken { prefs.sdkTokenError = it } }
             if (prefs.btNameBackup != null) clock.postMain { safe {
-                if (pairing == null) btNameGuard.restoreIfNeeded()
+                if (pairing == null) restoreBtNameWithRetry()
             } }
             clock.postMain { safe {
                 if (!destroyed) {
@@ -337,6 +356,8 @@ class MuseRuntimeController internal constructor(
     companion object {
         private const val AUTH_FAILED = "認証が無効です。再ペアリングしてください。"
         private const val CONNECTION_FAILED = "接続できませんでした。"
+        private const val BT_RESTORE_RETRY_MS = 150L
+        private const val BT_RESTORE_MAX_ATTEMPTS = 10
         private val sharedLock = Any()
         @Volatile private var shared: MuseRuntimeController? = null
 

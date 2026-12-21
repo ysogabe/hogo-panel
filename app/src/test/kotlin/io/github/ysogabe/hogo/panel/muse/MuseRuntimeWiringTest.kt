@@ -181,6 +181,50 @@ class MuseRuntimeWiringTest {
         }
     }
 
+    @Test fun asyncBtNameRestoreRetriesUntilReadbackMatches() = Clock().use { clock ->
+        val f = Fixture(clock)
+        var currentName = "OriginalSpeaker"
+        var pendingName: String? = null
+        var readsAfterWrite = 0
+        val guard = BtNameGuard(
+            f.prefs,
+            readName = {
+                if (pendingName != null && ++readsAfterWrite >= 2) {
+                    currentName = pendingName!!
+                    pendingName = null
+                }
+                currentName
+            },
+            writeName = { target ->
+                pendingName = target
+                readsAfterWrite = 0
+                true
+            },
+        )
+        assertTrue(guard.prepareForPairing("MuseGadgetTEST"))
+        assertEquals("OriginalSpeaker", f.prefs.btNameBackup)
+        val runtime = MuseRuntimeController(
+            f.prefs, f.store, guard, f.keeper,
+            { state -> MuseCall(object : MuseCallBackend {
+                override suspend fun prepareAndOpen(sessionId: Long, onEvent: (MuseCallEvent) -> Unit): MuseCallSession =
+                    error("Unused")
+            }, f.audio, clock, state, Dispatchers.Unconfined) },
+            RuntimePairingFactory { _, _, _ -> error("Unused") },
+            { _, _ -> listOf(f.vm) to 200 }, clock,
+        )
+        try {
+            runtime.stopPairing()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (f.prefs.btNameBackup != null && System.nanoTime() < deadline) {
+                Thread.sleep(25)
+            }
+            assertNull("Expected async BT name restore to clear backup", f.prefs.btNameBackup)
+            assertEquals("OriginalSpeaker", currentName)
+        } finally {
+            runtime.shutdown()
+        }
+    }
+
     @Test fun queuedMainDispatcherGuardsHeldOrderAndBargeInEpoch(): Unit = Clock().use { _ ->
         val queue = java.util.ArrayDeque<Runnable>()
         val settled = mutableListOf<Runnable>()

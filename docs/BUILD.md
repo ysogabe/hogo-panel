@@ -20,7 +20,7 @@ Hogo Panel（applicationId `io.github.ysogabe.hogo.panel`）のビルドと導�
 - APK サイズ: `app-debug.apk` 12M、`app-release-unsigned.apk` 10M。
 - `aapt2` 検査: debug・release ともに 7 権限のみ（`ACCESS_FINE_LOCATION` なし）。release は 3 ホストの平文禁止＋system CA のみで、`127.0.0.1` 平文許可は debug のみ。
 - 依存関係更新時は `gradle/verification-metadata.xml` と `THIRD_PARTY_NOTICES.md`（および `LICENSES/Apache-2.0.txt`）を同時に更新します。
-- Show 5 実機でのペアリング・Bluetooth 名復元・通話・負荷・`adb exec-in` クォート動作は未実施です。
+- Show 5 実機検証（2026-12-21）: `scripts/install.sh` 修正（`adb shell -T` + `am force-stop`）後のトークン暗号化取り込み・自動削除、ホーム/設定レイアウト、BLE ペアリング開始・広告・通常停止および強制終了後の BT 名復元と退避キー自動削除、`off` 切替・`解除`・時計復帰・`dumpsys audio`（録音なし）を確認済み。修正後の単体テストは 384 件（失敗 0・エラー 0・スキップ 0）、lint 0 errors / 4 warnings。スマホ Muse アプリとのペアリング完了・半二重通話・負荷検証は未実施です（[muse-direct/tasks.md](muse-direct/tasks.md)）。
 
 ## 必要なもの
 
