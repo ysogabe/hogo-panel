@@ -102,11 +102,14 @@ token_verify_cmd="run-as $package sh -c 'test -f files/muse/sdk_token.in && prin
 if [ "$dry_run" -eq 1 ]; then
   echo "[dry-run] adb -s $serial get-state"
   echo "[dry-run] adb -s $serial install -r $apk"
+  if [ -n "$voice_route" ] || [ -n "$token_file" ]; then
+    echo "[dry-run] adb -s $serial shell am force-stop $package"
+  fi
   if [ -n "$voice_route" ]; then
-    echo "[dry-run] adb -s $serial exec-in \"$prefs_write_cmd\" (voice_route=$voice_route)"
+    echo "[dry-run] adb -s $serial shell -T \"$prefs_write_cmd\" (voice_route=$voice_route)"
   fi
   if [ -n "$token_file" ]; then
-    echo "[dry-run] adb -s $serial exec-in \"$token_write_cmd\" < <redacted-token>"
+    echo "[dry-run] adb -s $serial shell -T \"$token_write_cmd\" < <redacted-token>"
   fi
   echo "[dry-run] adb -s $serial shell am start -n $package/.MainActivity"
   exit 0
@@ -123,8 +126,12 @@ fi
 
 adb -s "$serial" install -r "$apk"
 
+if [ -n "$voice_route" ] || [ -n "$token_file" ]; then
+  adb -s "$serial" shell am force-stop "$package" < /dev/null
+fi
+
 if [ -n "$voice_route" ]; then
-  existing_xml="$(adb -s "$serial" exec-out "$prefs_read_cmd")"
+  existing_xml="$(adb -s "$serial" shell -T "$prefs_read_cmd" < /dev/null)"
   updated_xml="$(EXISTING_XML="$existing_xml" VOICE_ROUTE="$voice_route" python3 - <<'PY'
 import os
 import sys
@@ -180,8 +187,9 @@ print('<?xml version="1.0" encoding="utf-8" standalone="yes" ?>')
 print(ET.tostring(root, encoding="unicode"))
 PY
 )"
-  printf '%s\n' "$updated_xml" | adb -s "$serial" exec-in "$prefs_write_cmd"
-  verify_prefs="$(adb -s "$serial" exec-out "$prefs_verify_cmd")"
+  # adb exec-in は stdin EOF で接続を閉じて mv 前に中断するため shell -T を使う。
+  printf '%s\n' "$updated_xml" | adb -s "$serial" shell -T "$prefs_write_cmd"
+  verify_prefs="$(adb -s "$serial" shell -T "$prefs_verify_cmd" < /dev/null)"
   if [ "$verify_prefs" != "OK" ]; then
     echo "failed to verify shared_prefs/hogo_panel.xml inside app sandbox" >&2
     exit 1
@@ -190,8 +198,8 @@ fi
 
 if [ -n "$token_file" ]; then
   # コマンド行へトークンを載せず、標準入力経由で一時ファイルへ書いてから mv する。
-  printf '%s' "$token_value" | adb -s "$serial" exec-in "$token_write_cmd"
-  verify_token="$(adb -s "$serial" exec-out "$token_verify_cmd")"
+  printf '%s' "$token_value" | adb -s "$serial" shell -T "$token_write_cmd"
+  verify_token="$(adb -s "$serial" shell -T "$token_verify_cmd" < /dev/null)"
   if [ "$verify_token" != "OK" ]; then
     echo "failed to verify files/muse/sdk_token.in inside app sandbox" >&2
     exit 1
