@@ -18,6 +18,9 @@
 - [calendar-mock/tasks.md](calendar-mock/tasks.md): 実装のタスクと進み具合。
 - [calendar-mock/verification.md](calendar-mock/verification.md): 実機（Wi-Fi ADB の Show 5）とブラウザでの評価の記録（2026-10-22、スクリーンショット付き）。
 - [CALENDAR_INTEGRATION.md](CALENDAR_INTEGRATION.md): Google カレンダー連携 PoC の配置検討（hogo-meter に接続と設定を置く案）。
+- [muse-direct/prd.md](muse-direct/prd.md): Muse 直結連携（案 B・単一ビルド・既定 `off`・最小初版）の要求と受け入れ条件。
+- [muse-direct/design.md](muse-direct/design.md): Muse 直結連携の設計（960×480 レイアウト、遷移、移植時の堅牢化、NSC、受容リスク）。
+- [muse-direct/tasks.md](muse-direct/tasks.md): Muse 直結連携の段階実装タスクと検証記録。
 
 ここでいう「既存アプリで確認済み」は Miharashi Panel の記録を指します。Miharashi Panel で確認済みのことを Hogo Panel で確認済みとはみなさないでください。Hogo Panel の実機での確認は、各版の検証記録（[BUILD.md](BUILD.md) から辿れる）にあります。
 

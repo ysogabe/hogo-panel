@@ -16,6 +16,8 @@
 
 - **環境光による描画コントラスト（現行 0.6.0 / versionCode 9）:** 既存の1つの照度購読と平滑化を使い、20lux相当以下で従来色、100lux相当以上で明所色、その間を補間します。ホーム・確認・シナリオ・薬の警告の文字と枠を強め、時計も黒背景にほぼ白の数字・日付と明瞭な札・境界になります。照度未受信の時間帯fallbackでは従来色を保ちます。単体テスト324件・debug/releaseビルド・lintを開発機で確認。対象のShow 5へ導入し、明所配色・時計の数字と日付・ホームと確認画面・背面停止と復帰を確認済みです。利用者も明所の読みやすさと暗所への切替を確認し、ログで明暗両方向の追従を確認済みです。[配色・コントラスト比・確認手順](docs/AMBIENT_BRIGHTNESS.md)を参照してください。
 
+- **Muse 直結連携（単一ビルド・既定 `off`、開発機検証済み・実機未検証）:** flavor を分けず、既定 `voice_route=off` のままオプションの半二重音声通話・字幕・設定画面（`exported=false`）を追加しました。`off` の間は Muse 関連ランタイムを生成しません。開発機で単体テスト 383 件・debug/release ビルド・lint（エラー 0 / 警告 4）・`scripts/test-install.sh`・`aapt2` 権限/NSC 検査を通過しています。Echo Show 5 実機でのペアリング・Bluetooth 名復元・音声通話は未確認です。詳細は [Muse 直結 PRD](docs/muse-direct/prd.md) / [設計](docs/muse-direct/design.md) / [タスクと検証記録](docs/muse-direct/tasks.md) を参照してください。
+
 操作モック0.2.3は、ビルド・単体テスト112件（時計の既存16件を含む）・lint（エラー0件、既存の警告3件）を確認しています。Show 5実機でも、ADBのタッチ入力とスクリーンショットで主要表示・遷移、3分の待機、時計の輝度指定と復帰を確認しました。当日・超過の約2.4秒の明滅は0.2.1の実機動画で確認しています。0.2.2では夜の時間帯の輝度0.20、ホーム・背面での解除、時計への再適用を実機で確認しました。0.2.3の拡大した時計と日付・曜日は実機画像で左右端の一致を確認し、薬の札2件と重複しないこと、前面復帰後の再表示も確認しました。各境界と全時間帯は単体テストで検証し、実時刻での境界通過や肉眼の見やすさ・長時間の残像は未確認です（スクリーンショットの画素ではバックライト輝度を測れません）。[検証記録](docs/routine-ui/verification.md)に範囲をまとめています。実際の投薬予定・Google・hogo-meter との接続、設定画面はありません。APK は配布せず、[ビルドと端末導入](docs/BUILD.md) の手順で作ります。
 
 ## 対象端末
@@ -32,6 +34,7 @@ Android 化した Echo Show 5 を対象にしています。今回の実機は L
 - [hogo-meter 連携の引き継ぎ](docs/HOGO_METER_INTEGRATION.md)
 - [Google カレンダー連携の配置検討](docs/CALENDAR_INTEGRATION.md)
 - [Mock API と画面の評価記録（0.3.0）](docs/calendar-mock/verification.md) / [Mock API の使い方](tools/mock-hogo-meter/README.md)
+- [Muse 直結連携（PRD / 設計 / タスク）](docs/muse-direct/prd.md) / [設計](docs/muse-direct/design.md) / [検証記録](docs/muse-direct/tasks.md)
 
 ## 名前
 

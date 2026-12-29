@@ -24,6 +24,22 @@ class ContrastPaletteTest {
         return (255 shl 24) or ch(16) or ch(8) or ch(0)
     }
 
+    @Test fun voiceTextMeetsSevenToOneInBothPalettes() {
+        val voicePairs = listOf(
+            PanelColor.VOICE_TEXT to PanelColor.VOICE_FILL,
+            PanelColor.VOICE_SUB to PanelColor.VOICE_FILL,
+            PanelColor.VOICE_TEXT to PanelColor.VOICE_ERR_FILL,
+            PanelColor.VOICE_CHIP_TEXT to PanelColor.VOICE_CHIP_FILL,
+            PanelColor.VOICE_CLOUD_TEXT to PanelColor.VOICE_CLOUD_FILL,
+        )
+        for (factor in listOf(0f, 1f)) {
+            val palette = ContrastPalette(factor)
+            for ((text, fill) in voicePairs) {
+                assertTrue("$text on $fill at $factor", ratio(palette.color(text), palette.color(fill)) >= 7.0)
+            }
+        }
+    }
+
     @Test fun sensorThresholdsAndFallbackAreSeparate() {
         assertEquals(0f, ContrastPalette.factor(.6f, null), 0f)
         assertEquals(0f, ContrastPalette.factor(null, 100f), 0f)

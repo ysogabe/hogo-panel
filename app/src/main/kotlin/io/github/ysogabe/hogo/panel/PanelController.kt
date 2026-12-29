@@ -21,6 +21,12 @@ interface PanelHost {
 
     /** 時計の札を [PanelModel.clockBadges] に合わせる（時計の表示中に予定や日付が変わったとき）。 */
     fun updateClockBadges()
+
+    fun onOpenSettings() {}
+    fun onMicTapped() {}
+    fun onVoiceOverlayTapped() {}
+    fun onVoiceEndTapped() {}
+    fun onVoiceStopRequired() {}
 }
 
 /**
@@ -49,6 +55,37 @@ class PanelController(
 
     val pressed: Hit? get() = press
     val gestureActive: Boolean get() = gate.gestureActive
+
+    var settingsVisible = false
+    var micVisible = false
+    var voiceActive = false
+        private set
+
+    fun onVoiceStarted() {
+        if (voiceActive) return
+        voiceActive = true
+        cancelPress()
+        host.cancel(PanelTimer.IDLE)
+        host.requestRedraw()
+    }
+
+    fun onVoiceEnded() {
+        val now = nowMs()
+        voiceActive = false
+        cancelPress()
+        model.markInteraction(now)
+        scheduleIdle(now)
+        syncTimers(now)
+        host.requestRedraw()
+    }
+
+    /** 背面・破棄・時計切替・設定遷移などで同期的に音声停止を要求し、voiceActive も確実に解除する。 */
+    fun stopVoiceImmediately() {
+        if (!voiceActive) return
+        voiceActive = false
+        cancelPress()
+        host.onVoiceStopRequired()
+    }
 
     private var pulseScheduled = false
 
@@ -80,6 +117,7 @@ class PanelController(
 
     /** 全てのタイマーと進行中の入力を止める。確認とメニューは閉じ、記録は残す。 */
     fun pause() {
+        stopVoiceImmediately()
         cancelAll()
         gate.reset()
         press = null
@@ -101,7 +139,7 @@ class PanelController(
         host.cancel(PanelTimer.LONG_PRESS)
         press = null
         // タイムアウトに達していてタイマーがまだ走っていない瞬間のタッチも、時計中のタッチとして扱う。
-        if (model.screen == Screen.HOME && model.idleDue(now)) enterClock()
+        if (!voiceActive && model.screen == Screen.HOME && model.idleDue(now)) enterClock()
         if (model.screen == Screen.CLOCK) {
             wake(now)
             gate.consume()
@@ -111,7 +149,7 @@ class PanelController(
         model.tick(now)
         downX = x
         downY = y
-        press = PanelHits.at(model, x, y, now)
+        press = PanelHits.at(model, x, y, now, micVisible, voiceActive, settingsVisible)
         // API モードにはシナリオ選択が無いので、長押しは何もしない。
         if (press == Hit.HeaderHold && !model.apiMode) host.schedule(PanelTimer.LONG_PRESS, HOLD_MS)
         scheduleIdle(now)
@@ -145,7 +183,7 @@ class PanelController(
         press = null
         if (deliver && started != null && model.screen == Screen.HOME) {
             model.tick(now)
-            if (PanelHits.at(model, x, y, now) == started) perform(started, now)
+            if (PanelHits.at(model, x, y, now, micVisible, voiceActive, settingsVisible) == started) perform(started, now)
         }
         if (model.screen == Screen.HOME) {
             model.markInteraction(now)
@@ -174,9 +212,16 @@ class PanelController(
         host.cancel(PanelTimer.LONG_PRESS)
     }
 
-    private fun perform(hit: Hit, now: Long) {
+    internal fun perform(hit: Hit, now: Long) {
         when (hit) {
             Hit.ClockButton -> enterClock()
+            Hit.SettingsButton -> {
+                stopVoiceImmediately()
+                host.onOpenSettings()
+            }
+            Hit.MicButton -> host.onMicTapped()
+            Hit.VoiceOverlayBody -> host.onVoiceOverlayTapped()
+            Hit.VoiceEndButton -> host.onVoiceEndTapped()
             is Hit.Med -> model.openMed(hit.occurrenceKey, now)
             is Hit.Care -> model.openCare(hit.index, now)
             Hit.DialogBack, Hit.Scrim -> model.closeConfirmation()
@@ -200,6 +245,10 @@ class PanelController(
         if (model.screen == Screen.CLOCK) {
             wake(now)
             return true
+        }
+        if (voiceActive) {
+            if (key == PanelKey.ESCAPE) host.onVoiceEndTapped()
+            return key != PanelKey.OTHER
         }
         model.markInteraction(now)
         scheduleIdle(now)
@@ -230,6 +279,10 @@ class PanelController(
             wake(now)
             return true
         }
+        if (voiceActive) {
+            host.onVoiceEndTapped()
+            return true
+        }
         val handled = when {
             model.menuOpen -> { model.closeMenu(); true }
             model.confirmation != null -> { model.closeConfirmation(); true }
@@ -258,7 +311,7 @@ class PanelController(
             PanelTimer.IDLE -> {
                 if (model.screen != Screen.HOME) return
                 // 指が触れている間は切り替えない。最後の指が離れたときの操作で待機時間を数え直す。
-                if (gate.gestureActive) return
+                if (voiceActive || gate.gestureActive) return
                 if (model.idleDue(now)) enterClock() else scheduleIdle(now)
             }
             PanelTimer.LONG_PRESS -> {
@@ -364,6 +417,7 @@ class PanelController(
     // ---- 内部 ----
 
     private fun enterClock() {
+        stopVoiceImmediately()
         model.enterClock()
         enterClockUi()
     }
@@ -385,7 +439,7 @@ class PanelController(
     }
 
     private fun scheduleIdle(now: Long) {
-        if (model.screen != Screen.HOME) return
+        if (voiceActive || model.screen != Screen.HOME) return
         host.schedule(PanelTimer.IDLE, model.idleRemainingMs(now).coerceAtLeast(1L))
     }
 
